@@ -1,0 +1,69 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Architecture diagram for Gemini Live Studio and the livebridge switchboard.
+digraph Architecture {
+  label = "Gemini Live Studio & LiveBridge · Voice, Avatar & Tool Switchboard";
+  rankdir = LR;
+  ranksep = 0.75;
+  nodesep = 0.42;
+
+  subgraph cluster_browser {
+    label = "Browser · Lit UI + frontend/src/lib/live/ (framework-agnostic)";
+    class = "accent";
+
+    Webmcp [label="WebmcpToolHost\n(document.modelContext)", class="primary code"];
+    Media  [label="PcmMic (16 kHz AudioWorklet)\nPcmPlayer (24 kHz) · Fmp4Player (MSE)\nChimeSynth", class="code"];
+    Views  [label="App Views & ReactiveControllers\nLive Studio · Local Code Assistant", class="muted"];
+    Socket [label="LiveSocketClient &\nTranscriptAssembler", class="agent-teal"];
+
+    {rank=same; Webmcp; Media; Views;}
+  }
+
+  subgraph cluster_server {
+    label = "Go Server · HTTP Routes + livebridge Switchboard Package";
+
+    Guard  [label="OriginPolicy & SafeConn\n403 CORS · 16/8 MiB caps\nNewHTTPServer", class="code"];
+    Tools  [label="FuncRegistry & ToolRunner\nasync tools · barge-in cancel\nSeeVisualResults", class="code"];
+    Bridge [label="livebridge.Bridge (/ws, /ws/live)\nSniffMP4 · TerminateGate\n9m55s cap · single Shutdown()", class="emphasis code"];
+    Alerts [label="AlertBusOf[T]\npre-setup backlog &\nuntrusted framing", class="code muted"];
+    Images [label="/api/generate-avatar (9:16, 2K)\n/api/describe-image · /api/config", class="code"];
+
+    {rank=same; Guard; Images;}
+    {rank=same; Tools; Bridge; Alerts;}
+  }
+
+  subgraph cluster_cloud {
+    label = "Google Cloud · ClientPool (ADC)";
+
+    LiveAPI  [label="Gemini Live API\n(gemini-3.8-live · fMP4 avatar,\n24 kHz voice, vision, tools)", class="external"];
+    ImageAPI [label="Gemini Image Models\n(gemini-nano-banana-3 · 2K)", class="external"];
+
+    {rank=same; LiveAPI; ImageAPI;}
+  }
+
+  Webmcp -> Socket [label="page tools +\ncanvas frame", class="primary code", dir=both];
+  Media  -> Socket [label="PCM / JPEG up\nfMP4 / PCM down", dir=both];
+  Views  -> Socket [label="turns & state", class="muted"];
+
+  Socket -> Guard  [label="WS /ws & /ws/live\nJSON up · binary down", class="async", dir=both];
+  Guard  -> Bridge [label="validated\nsession"];
+  Tools  -> Bridge [label="FunctionCall &\ncancel", dir=both];
+  Alerts -> Bridge [label="proactive\nalerts", class="muted"];
+
+  Views  -> Images [label="HTTPS", class="async"];
+
+  Bridge -> LiveAPI  [label="BidiGenerateContent\n(ADC · VIDEO fMP4 or AUDIO)", class="async", dir=both];
+  Images -> ImageAPI [label="GenerateContent", class="async"];
+}
